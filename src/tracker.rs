@@ -61,6 +61,8 @@ pub struct FinishedPlay {
     pub mods: u32,
     /// All raw hit errors (song time), for the hit-window graph.
     pub errors: Vec<i32>,
+    /// Per hit: local offset at that hit minus the play's base local offset.
+    pub shifts: Vec<i32>,
     /// OD after HR/EZ, for drawing the hit windows.
     pub od: f64,
     /// The 100/50 boundary used for this play.
@@ -76,6 +78,7 @@ pub struct LivePlay {
     /// OD after HR/EZ.
     pub od: f64,
     pub errors: Vec<i32>,
+    pub shifts: Vec<i32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -100,10 +103,16 @@ pub enum Event {
 
 /// The play being collected.
 struct CurrentPlay {
+    /// `local_offset` is the play's base: the value before the first hit.
     beatmap: Beatmap,
     global_offset: i32,
     gameplay: Gameplay,
+    /// Raw hit errors as osu! reports them.
     errors: Vec<i32>,
+    /// Per hit: local offset at that hit minus the base (see `calc::kept_hits`).
+    shifts: Vec<i32>,
+    /// Latest local offset read during the play.
+    local_offset: i32,
 }
 
 #[derive(Default)]
@@ -124,6 +133,7 @@ impl Tracker {
             mods: play.gameplay.mods,
             od: calc::effective_od(f64::from(play.beatmap.od), play.gameplay.mods),
             errors: play.errors.clone(),
+            shifts: play.shifts.clone(),
         })
     }
 
@@ -166,17 +176,34 @@ impl Tracker {
                 map_name: beatmap.name.clone(),
                 mods: gameplay.mods,
             });
+            let local_offset = beatmap.local_offset;
             self.current = Some(CurrentPlay {
                 beatmap,
                 global_offset,
                 gameplay,
                 errors: Vec::new(),
+                shifts: Vec::new(),
+                local_offset,
             });
         }
 
         let current = self.current.as_mut().expect("set above");
+        // The local offset can change during a play (+/- at the start or in a
+        // pause). Before the first hit that just moves the base; after it,
+        // later hits are shifted back to the base. A failed read, or a
+        // different map, keeps the last known value.
+        if let Ok(beatmap) = game.beatmap()
+            && beatmap.checksum == current.beatmap.checksum
+        {
+            current.local_offset = beatmap.local_offset;
+            if current.errors.is_empty() {
+                current.beatmap.local_offset = beatmap.local_offset;
+            }
+        }
         // A failed read just means "nothing new this poll".
         if let Ok(new) = game.hit_errors_from(current.errors.len()) {
+            let shift = current.local_offset - current.beatmap.local_offset;
+            current.shifts.extend(std::iter::repeat_n(shift, new.len()));
             current.errors.extend(new);
         }
         events
@@ -198,7 +225,7 @@ fn finish(play: CurrentPlay, count_autopilot: bool) -> FinishedPlay {
     } else if mods & excluded_mods != 0 {
         Outcome::Skipped(SkipReason::ExcludedMods)
     } else {
-        match calc::analyze_play(&play.errors, f64::from(play.beatmap.od), mods) {
+        match calc::analyze_play(&play.errors, &play.shifts, f64::from(play.beatmap.od), mods) {
             Some(stats) => {
                 let mut record =
                     PlayRecord::new(play.global_offset, play.beatmap.local_offset, mods, stats);
@@ -216,6 +243,7 @@ fn finish(play: CurrentPlay, count_autopilot: bool) -> FinishedPlay {
         map_name: play.beatmap.name,
         mods,
         errors: play.errors,
+        shifts: play.shifts,
         od,
         cutoff,
         outcome,
@@ -236,6 +264,7 @@ mod tests {
         mods: u32,
         retries: i32,
         errors: Vec<i32>,
+        local_offset: i32,
     }
 
     impl FakeGame {
@@ -247,6 +276,7 @@ mod tests {
                 mods: 0,
                 retries: 0,
                 errors: Vec::new(),
+                local_offset: 3,
             }
         }
     }
@@ -278,7 +308,7 @@ mod tests {
                 checksum: "abc".into(),
                 name: "Map".into(),
                 od: 8.0,
-                local_offset: 3,
+                local_offset: self.local_offset,
             })
         }
         fn global_offset(&mut self) -> Result<i32> {
@@ -320,6 +350,51 @@ mod tests {
         assert_eq!(record.median, 5.0);
         assert_eq!(play.cutoff, 76);
         assert!(tracker.live_errors().is_none());
+    }
+
+    fn recorded(events: &[Event]) -> &PlayRecord {
+        match &finished(events).outcome {
+            Outcome::Recorded(record) => record,
+            other => panic!("expected a recorded play, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn local_offset_changed_before_the_first_hit_becomes_the_base() {
+        // The bug: +5 pressed at the start of the map was missed.
+        let mut game = FakeGame::playing();
+        game.local_offset = 0;
+        let mut tracker = Tracker::default();
+        tracker.poll(&mut game, false);
+        game.local_offset = 5;
+        tracker.poll(&mut game, false);
+        game.errors = vec![1; 60];
+        tracker.poll(&mut game, false);
+        game.status = Status::Results;
+        let events = tracker.poll(&mut game, false);
+        let record = recorded(&events);
+        assert_eq!((record.l, record.median), (5, 1.0));
+        assert!(finished(&events).shifts.iter().all(|&s| s == 0));
+    }
+
+    #[test]
+    fn local_offset_changed_mid_play_shifts_later_hits() {
+        let mut game = FakeGame::playing();
+        game.local_offset = 0;
+        let mut tracker = Tracker::default();
+        tracker.poll(&mut game, false);
+        // 40 hits 6 ms late at L = 0.
+        game.errors = vec![6; 40];
+        tracker.poll(&mut game, false);
+        // Paused, pressed +5: now 1 ms late, which is 6 ms at L = 0.
+        game.local_offset = 5;
+        game.errors.extend([1; 40]);
+        tracker.poll(&mut game, false);
+        game.status = Status::Results;
+        let record = recorded(&tracker.poll(&mut game, false)).clone();
+        assert_eq!((record.l, record.median, record.hits), (0, 6.0, 80));
+        // A consistent 6 ms late, so no spread from the offset change.
+        assert_eq!(record.unstable_rate, 0.0);
     }
 
     #[test]

@@ -203,9 +203,9 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
 
 fn draw_graph(frame: &mut Frame, area: Rect, app: &App) {
     // Live play if there is one, otherwise the last finished play.
-    let (label, errors, od, mods) = match (&app.live, &app.last_play) {
-        (Some(live), _) => ("Live", &live.errors, live.od, live.mods),
-        (None, Some(last)) => ("Last play", &last.errors, last.od, last.mods),
+    let (label, errors, shifts, od, mods) = match (&app.live, &app.last_play) {
+        (Some(live), _) => ("Live", &live.errors, &live.shifts, live.od, live.mods),
+        (None, Some(last)) => ("Last play", &last.errors, &last.shifts, last.od, last.mods),
         (None, None) => {
             let block = Block::bordered().title(" Hit errors ");
             frame.render_widget(
@@ -219,7 +219,7 @@ fn draw_graph(frame: &mut Frame, area: Rect, app: &App) {
     let w300 = calc::window_300(od);
     let w100 = calc::cutoff_100(od);
     let w50 = calc::window_50(od);
-    let stats = calc::analyze_with_effective_od(errors, od, calc::rate(mods));
+    let stats = calc::analyze_with_effective_od(errors, shifts, od, calc::rate(mods));
     let title = match stats {
         Some(stats) => format!(
             " {label}: M {:+.1} ms · UR {:.1} · {} hits · 300 ±{w300} 100 ±{w100} 50 ±{w50} ",
@@ -242,7 +242,9 @@ fn draw_graph(frame: &mut Frame, area: Rect, app: &App) {
     let bins = (inner.width as usize).max(1);
     let span = (2 * w50 + 1).max(1) as f64;
     let mut counts = vec![0u64; bins];
-    for &error in errors {
+    // Shifted to the play's base local offset, like the stats.
+    for (i, &raw) in errors.iter().enumerate() {
+        let error = raw + shifts.get(i).copied().unwrap_or(0);
         if error.abs() > w50 {
             continue;
         }
@@ -267,11 +269,13 @@ fn draw_graph(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_history(frame: &mut Frame, area: Rect, app: &App) {
-    let header = Row::new(["Map", "Mods", "M", "UR", "S"]).style(Style::new().bold());
+    let header = Row::new(["Map", "Mods", "G", "L", "M", "UR", "S"]).style(Style::new().bold());
     let rows = app.history.plays().iter().rev().map(|play| {
         Row::new([
             Cell::from(play.map_name.clone().unwrap_or_else(|| "?".into())),
             Cell::from(mods_string(play.mods)),
+            Cell::from(format!("{:+}", play.g)),
+            Cell::from(format!("{:+}", play.l)),
             Cell::from(format!("{:+.1}", play.median)),
             Cell::from(format!("{:.0}", play.unstable_rate)),
             Cell::from(format!("{:+.1}", play.suggestion())),
@@ -282,6 +286,8 @@ fn draw_history(frame: &mut Frame, area: Rect, app: &App) {
         [
             Constraint::Fill(1),
             Constraint::Length(8),
+            Constraint::Length(5),
+            Constraint::Length(5),
             Constraint::Length(7),
             Constraint::Length(5),
             Constraint::Length(7),
@@ -473,6 +479,7 @@ mod tests {
             cutoff: calc::cutoff_100(8.0),
             outcome: Outcome::Skipped(SkipReason::TooFewHits(3)),
             errors,
+            shifts: Vec::new(),
         });
         app
     }

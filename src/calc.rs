@@ -79,6 +79,19 @@ pub fn filter_50s(errors: &[i32], cutoff: i32) -> Vec<i32> {
         .collect()
 }
 
+/// Hits the game judged 300 or 100, moved to the base local offset.
+///
+/// `shifts[i]` is how far the local offset had moved from the play's base
+/// when hit `i` happened (missing entries count as 0). The 50 check uses the
+/// raw error, because that is what the game judged; the shift comes after.
+pub fn kept_hits(raw: &[i32], shifts: &[i32], cutoff: i32) -> Vec<i32> {
+    raw.iter()
+        .enumerate()
+        .filter(|(_, e)| e.abs() < cutoff)
+        .map(|(i, e)| e + shifts.get(i).copied().unwrap_or(0))
+        .collect()
+}
+
 /// Median; an even count averages the two middle values.
 pub fn median(errors: &[i32]) -> Option<f64> {
     if errors.is_empty() {
@@ -110,19 +123,22 @@ pub fn unstable_rate(errors: &[i32], rate: f64) -> Option<f64> {
     Some(10.0 * variance.sqrt() / rate)
 }
 
-/// Full per-play pipeline: mods -> cutoff -> drop 50s -> min hits -> M, UR.
+/// Full per-play pipeline: mods -> cutoff -> drop 50s (raw) -> shift to the
+/// base local offset -> min hits -> M, UR.
 /// Returns `None` when the play must be discarded.
-pub fn analyze_play(errors: &[i32], od: f64, mod_bits: u32) -> Option<PlayStats> {
-    analyze_with_effective_od(errors, effective_od(od, mod_bits), rate(mod_bits))
+pub fn analyze_play(errors: &[i32], shifts: &[i32], od: f64, mod_bits: u32) -> Option<PlayStats> {
+    analyze_with_effective_od(errors, shifts, effective_od(od, mod_bits), rate(mod_bits))
 }
 
-/// Same as [`analyze_play`], for an OD that already has HR/EZ applied.
+/// Same as [`analyze_play`], for an OD that already has HR/EZ applied and
+/// with per-hit local offset `shifts` (see [`kept_hits`]).
 pub fn analyze_with_effective_od(
     errors: &[i32],
+    shifts: &[i32],
     effective_od: f64,
     rate: f64,
 ) -> Option<PlayStats> {
-    let kept = filter_50s(errors, cutoff_100(effective_od));
+    let kept = kept_hits(errors, shifts, cutoff_100(effective_od));
     if kept.len() < MIN_HITS {
         return None;
     }
@@ -239,6 +255,16 @@ mod tests {
     }
 
     #[test]
+    fn fifties_are_judged_on_raw_errors_before_shifting() {
+        // Cutoff 60. 55 + 10 = 65 stays (the game called it a 100);
+        // 62 - 10 = 52 is still dropped (the game called it a 50).
+        assert_eq!(
+            kept_hits(&[55, 62, 0, -59], &[10, -10, 5], 60),
+            vec![65, 5, -59]
+        );
+    }
+
+    #[test]
     fn median_odd_and_even() {
         assert_eq!(median(&[5, 1, 3]), Some(3.0));
         assert_eq!(median(&[7, 1, 5, 3]), Some(4.0));
@@ -257,10 +283,10 @@ mod tests {
     fn needs_fifty_hits_left_after_removing_50s() {
         let mut errors = vec![5; 49];
         errors.push(100); // a 50 at OD 8 (cutoff 76)
-        assert_eq!(analyze_play(&errors, 8.0, 0), None);
+        assert_eq!(analyze_play(&errors, &[], 8.0, 0), None);
 
         errors.push(5);
-        let stats = analyze_play(&errors, 8.0, 0).unwrap();
+        let stats = analyze_play(&errors, &[], 8.0, 0).unwrap();
         assert_eq!(stats.hits, 50);
         assert_eq!(stats.median, 5.0);
     }
@@ -268,7 +294,7 @@ mod tests {
     #[test]
     fn median_stays_in_song_time_on_dt() {
         let errors: Vec<i32> = (0..50).map(|i| if i % 2 == 0 { 0 } else { 30 }).collect();
-        let stats = analyze_play(&errors, 5.0, mods::DOUBLE_TIME).unwrap();
+        let stats = analyze_play(&errors, &[], 5.0, mods::DOUBLE_TIME).unwrap();
         assert_eq!(stats.median, 15.0);
         assert!((stats.unstable_rate - 100.0).abs() < 1e-9); // 150 / 1.5
     }
