@@ -1,0 +1,51 @@
+# Builds the checked-out repository (two folders up), not a download.
+#
+#   cd packaging/arch
+#   makepkg -si
+#
+# Uninstall with `sudo pacman -Rns osu-offset-suggester` (or delete the
+# launcher entry on Omarchy, which runs the same command).
+
+pkgname=osu-offset-suggester
+pkgver=1.0.0.r0.gda0d1c7
+pkgrel=1
+pkgdesc="Suggests global and per-beatmap offsets for osu! stable from your recent plays' hit errors"
+arch=('x86_64')
+url="https://github.com/zNyash/osu-offset-suggester"
+license=('GPL-3.0-or-later')
+depends=('gcc-libs' 'glibc')
+makedepends=('cargo' 'git')
+options=('!debug')
+source=("$pkgname.desktop")
+sha256sums=('SKIP')
+
+_repo="$(realpath "$startdir/../..")"
+
+pkgver() {
+  # v1.0.0-3-gabc1234 -> 1.0.0.r3.gabc1234
+  git -C "$_repo" describe --long --tags --abbrev=7 --match 'v*' |
+    sed 's/^v//; s/\([^-]*-g\)/r\1/; s/-/./g'
+}
+
+prepare() {
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --manifest-path "$_repo/Cargo.toml" \
+    --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR="$srcdir/target"
+  cargo build --frozen --release --manifest-path "$_repo/Cargo.toml"
+}
+
+check() {
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR="$srcdir/target"
+  cargo test --frozen --manifest-path "$_repo/Cargo.toml"
+}
+
+package() {
+  install -Dm755 "$srcdir/target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 "$srcdir/$pkgname.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
+}

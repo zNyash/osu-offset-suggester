@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=osu! Offset Suggester
+Comment=Suggest global and per-beatmap offsets for osu! stable
+Exec=osu-offset-suggester
+Icon=utilities-terminal
+Terminal=true
+Categories=Game;
+Keywords=osu;offset;rhythm;
