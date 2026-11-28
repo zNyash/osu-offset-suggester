@@ -7,7 +7,7 @@
 # launcher entry on Omarchy, which runs the same command).
 
 pkgname=osu-offset-suggester
-pkgver=1.0.0.r0.gda0d1c7
+pkgver=1.1.0
 pkgrel=1
 pkgdesc="Suggests global and per-beatmap offsets for osu! stable from your recent plays' hit errors"
 arch=('x86_64')
