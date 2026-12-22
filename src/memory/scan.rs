@@ -55,6 +55,7 @@ impl Pattern {
 }
 
 /// First match of `pattern`, or `NotFound`.
+#[cfg(test)]
 pub fn find_pattern(source: &impl MemSource, pattern: &Pattern) -> io::Result<u64> {
     find_patterns(source, pattern, 1)?
         .into_iter()
@@ -63,11 +64,26 @@ pub fn find_pattern(source: &impl MemSource, pattern: &Pattern) -> io::Result<u6
 }
 
 /// Up to `limit` matches, searching osu!'s own regions first.
+#[cfg(test)]
 pub fn find_patterns(
     source: &impl MemSource,
     pattern: &Pattern,
     limit: usize,
 ) -> io::Result<Vec<u64>> {
+    scan_patterns(source, &[(pattern, limit)])?
+        .pop()
+        .expect("one result per pattern")
+}
+
+/// Search for several patterns in one pass over memory, so each region is
+/// read only once. `searches` pairs each pattern with how many matches it
+/// wants. Returns one result per search, in order: the matches, or the
+/// first read error when nothing was found (e.g. permissions). Fails as a
+/// whole only when the region list cannot be read.
+pub fn scan_patterns(
+    source: &impl MemSource,
+    searches: &[(&Pattern, usize)],
+) -> io::Result<Vec<io::Result<Vec<u64>>>> {
     let mut regions: Vec<Region> = source
         .regions()?
         .into_iter()
@@ -75,24 +91,26 @@ pub fn find_patterns(
         .collect();
     regions.sort_by_key(region_priority);
 
-    let mut matches = Vec::new();
+    let mut scan = Scan::new(searches);
     let mut first_error = None;
+    let mut buffer = Vec::with_capacity(CHUNK_SIZE + scan.overlap);
     for region in &regions {
-        if matches.len() >= limit {
+        if scan.done() {
             break;
         }
-        match scan_region(source, region, pattern, limit - matches.len()) {
-            Ok(found) => matches.extend(found),
-            Err(error) => {
-                first_error.get_or_insert(error);
-            }
+        if let Err(error) = scan.region(source, region, &mut buffer) {
+            first_error.get_or_insert(error);
         }
     }
-    match (matches.is_empty(), first_error) {
-        // Nothing found and something failed: report why (e.g. permissions).
-        (true, Some(error)) => Err(error),
-        _ => Ok(matches),
-    }
+
+    Ok(scan
+        .matches
+        .into_iter()
+        .map(|matches| match (&first_error, matches.is_empty()) {
+            (Some(error), true) => Err(io::Error::new(error.kind(), error.to_string())),
+            _ => Ok(matches),
+        })
+        .collect())
 }
 
 /// .NET JIT code lives in anonymous regions, so those come right after
@@ -112,58 +130,110 @@ fn region_priority(region: &Region) -> u8 {
     }
 }
 
-fn scan_region(
-    source: &impl MemSource,
-    region: &Region,
-    pattern: &Pattern,
-    limit: usize,
-) -> io::Result<Vec<u64>> {
-    let anchor_byte = pattern.bytes[pattern.anchor].expect("anchor is a fixed byte");
-    let mut matches = Vec::new();
-    let mut last_error = None;
-    // The tail of the previous chunk, so matches across chunk edges are found.
-    let mut carry: Vec<u8> = Vec::new();
-    let mut cursor = region.start;
+/// State of one multi-pattern scan.
+struct Scan<'a> {
+    searches: &'a [(&'a Pattern, usize)],
+    matches: Vec<Vec<u64>>,
+    /// Per search: every start address below this has been checked, so the
+    /// overlap between chunks is not matched twice.
+    checked_until: Vec<u64>,
+    /// Bytes kept from the end of a chunk so matches across chunk edges
+    /// are found: enough for the longest pattern.
+    overlap: usize,
+}
 
-    while cursor < region.end && matches.len() < limit {
-        let len = (region.end - cursor).min(CHUNK_SIZE as u64) as usize;
-        let mut chunk = vec![0; len];
-        if let Err(error) = source.read(cursor, &mut chunk) {
-            last_error = Some(error);
-            carry.clear();
-            cursor += len as u64;
-            continue;
+impl<'a> Scan<'a> {
+    fn new(searches: &'a [(&'a Pattern, usize)]) -> Self {
+        Self {
+            searches,
+            matches: vec![Vec::new(); searches.len()],
+            checked_until: vec![0; searches.len()],
+            overlap: searches
+                .iter()
+                .map(|(pattern, _)| pattern.len() - 1)
+                .max()
+                .unwrap_or(0),
         }
-        let window_start = cursor - carry.len() as u64;
-        carry.extend_from_slice(&chunk);
+    }
+
+    fn wants(&self, index: usize) -> bool {
+        self.matches[index].len() < self.searches[index].1
+    }
+
+    fn done(&self) -> bool {
+        (0..self.searches.len()).all(|index| !self.wants(index))
+    }
+
+    /// Scan one region in chunks. Errors only when no chunk could be read.
+    fn region(
+        &mut self,
+        source: &impl MemSource,
+        region: &Region,
+        buffer: &mut Vec<u8>,
+    ) -> io::Result<()> {
+        let mut last_error = None;
+        let mut any_read = false;
+        // `buffer` holds the overlap from the previous chunk, then the chunk.
+        buffer.clear();
+        // Regions are in priority order, not address order.
+        self.checked_until.fill(0);
+        let mut cursor = region.start;
+
+        while cursor < region.end && !self.done() {
+            let len = (region.end - cursor).min(CHUNK_SIZE as u64) as usize;
+            let kept = buffer.len();
+            buffer.resize(kept + len, 0);
+            if let Err(error) = source.read(cursor, &mut buffer[kept..]) {
+                last_error = Some(error);
+                buffer.clear();
+                cursor += len as u64;
+                continue;
+            }
+            any_read = true;
+            let window_start = cursor - kept as u64;
+            for index in 0..self.searches.len() {
+                if self.wants(index) {
+                    self.search_window(index, buffer, window_start);
+                }
+            }
+
+            let keep = self.overlap.min(buffer.len());
+            buffer.drain(..buffer.len() - keep);
+            cursor += len as u64;
+        }
+
+        match (any_read, last_error) {
+            (false, Some(error)) => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    fn search_window(&mut self, index: usize, window: &[u8], window_start: u64) {
+        let (pattern, limit) = self.searches[index];
+        let anchor_byte = pattern.bytes[pattern.anchor].expect("anchor is a fixed byte");
+        // Starts at or past this would run off the end of the window.
+        let last_start = window.len().saturating_sub(pattern.len() - 1);
+        if pattern.anchor >= window.len() {
+            return;
+        }
+        let first_start = self.checked_until[index].saturating_sub(window_start) as usize;
+        let matches = &mut self.matches[index];
 
         // memchr jumps straight to each occurrence of the anchor byte (SIMD),
         // instead of checking every position one by one.
-        let last_start = carry.len().saturating_sub(pattern.len() - 1);
-        for hit in memchr::memchr_iter(anchor_byte, &carry[pattern.anchor..]) {
-            let start = hit;
+        for start in memchr::memchr_iter(anchor_byte, &window[pattern.anchor..]) {
             if start >= last_start {
                 break;
             }
-            if pattern.matches(&carry[start..]) {
-                let address = window_start + start as u64;
-                if !matches.contains(&address) {
-                    matches.push(address);
-                    if matches.len() >= limit {
-                        break;
-                    }
-                }
+            if start < first_start || !pattern.matches(&window[start..]) {
+                continue;
+            }
+            matches.push(window_start + start as u64);
+            if matches.len() >= limit {
+                break;
             }
         }
-
-        let keep = (pattern.len() - 1).min(carry.len());
-        carry.drain(..carry.len() - keep);
-        cursor += len as u64;
-    }
-
-    match (matches.is_empty(), last_error) {
-        (true, Some(error)) => Err(error),
-        _ => Ok(matches),
+        self.checked_until[index] = self.checked_until[index].max(window_start + last_start as u64);
     }
 }
 
@@ -230,6 +300,84 @@ mod tests {
             find_pattern(&memory, &pattern).unwrap_err().kind(),
             io::ErrorKind::NotFound
         );
+    }
+
+    /// Counts reads, to check each chunk is read only once.
+    struct Counting {
+        inner: FakeMem,
+        reads: std::cell::Cell<usize>,
+    }
+
+    impl MemSource for Counting {
+        fn read(&self, addr: u64, buf: &mut [u8]) -> io::Result<()> {
+            self.reads.set(self.reads.get() + 1);
+            self.inner.read(addr, buf)
+        }
+        fn regions(&self) -> io::Result<Vec<Region>> {
+            self.inner.regions()
+        }
+    }
+
+    #[test]
+    fn finds_several_patterns_in_one_pass() {
+        let base = 0x1000;
+        let mut inner = FakeMem::default();
+        inner.regions.push(code_region(base, base + 140_000));
+        let mut bytes = vec![0x90; 140_000];
+        bytes[10..12].copy_from_slice(&[0xF8, 0x01]);
+        // The long pattern straddles the first chunk edge.
+        bytes[65_530..65_539].copy_from_slice(&[0x7D, 0x15, 0xA1, 1, 2, 3, 4, 0x85, 0xC0]);
+        bytes[100_000..100_002].copy_from_slice(&[0xF8, 0x01]);
+        inner.write(base, &bytes);
+        let memory = Counting {
+            inner,
+            reads: std::cell::Cell::new(0),
+        };
+
+        let short = Pattern::parse("F8 01").unwrap();
+        let long = Pattern::parse("7D 15 A1 ?? ?? ?? ?? 85 C0").unwrap();
+        let missing = Pattern::parse("DE AD BE EF").unwrap();
+        let results = scan_patterns(&memory, &[(&short, 5), (&long, 1), (&missing, 1)]).unwrap();
+
+        assert_eq!(
+            results[0].as_ref().unwrap(),
+            &vec![base + 10, base + 100_000]
+        );
+        assert_eq!(results[1].as_ref().unwrap(), &vec![base + 65_530]);
+        assert!(results[2].as_ref().unwrap().is_empty());
+        // 140 000 bytes in 64 KiB chunks: 3 reads for all three patterns.
+        assert_eq!(memory.reads.get(), 3);
+    }
+
+    #[test]
+    fn short_pattern_in_the_chunk_overlap_is_found_once() {
+        let base = 0x1000;
+        let mut memory = FakeMem::default();
+        memory.regions.push(code_region(base, base + 70_000));
+        let mut bytes = vec![0x90; 70_000];
+        // Inside the overlap kept for the long pattern, but wholly in chunk 1.
+        bytes[65_530..65_532].copy_from_slice(&[0xF8, 0x01]);
+        memory.write(base, &bytes);
+
+        let short = Pattern::parse("F8 01").unwrap();
+        let long = Pattern::parse("7D 15 A1 ?? ?? ?? ?? 85 C0").unwrap();
+        let results = scan_patterns(&memory, &[(&short, 5), (&long, 1)]).unwrap();
+        assert_eq!(results[0].as_ref().unwrap(), &vec![base + 65_530]);
+    }
+
+    #[test]
+    fn lower_region_searched_later_still_matches() {
+        // The osu! region sits above an anonymous one but is searched first.
+        let mut memory = FakeMem::default();
+        memory.regions.push(Region {
+            name: None,
+            ..code_region(0x1000, 0x1010)
+        });
+        memory.regions.push(code_region(0x8000, 0x8010));
+        memory.write(0x1000, &[0xAB; 16]);
+        memory.write(0x8000, &[0x90; 16]);
+        let pattern = Pattern::parse("AB AB").unwrap();
+        assert_eq!(find_pattern(&memory, &pattern).unwrap(), 0x1000);
     }
 
     #[test]

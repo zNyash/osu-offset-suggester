@@ -1,9 +1,11 @@
 //! Base addresses found by signature scan, once per osu! launch.
 //! Patterns and offsets come from tosu (`packages/tosu/src/memory/stable.ts`).
 
+use std::io;
+
 use anyhow::{Context, Result};
 
-use crate::memory::{MemSource, Pattern, find_pattern, find_patterns};
+use crate::memory::{MemSource, Pattern, scan_patterns};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Signatures {
@@ -31,22 +33,36 @@ const CONFIG: &str =
 const MAX_BASE_MATCHES: usize = 24;
 
 impl Signatures {
+    /// One pass over osu!'s code memory finds all the patterns.
     pub fn scan(source: &impl MemSource) -> Result<Self> {
-        let base = find_patterns(source, &Pattern::parse(BASE)?, MAX_BASE_MATCHES)
-            .context("base signature scan failed")?;
+        let patterns = [BASE, STATUS, RULESETS, CAN_RUN_SLOWLY, CONFIG]
+            .map(Pattern::parse)
+            .into_iter()
+            .collect::<io::Result<Vec<_>>>()?;
+        let limits = [MAX_BASE_MATCHES, 1, 1, 1, 1];
+        let searches: Vec<(&Pattern, usize)> = patterns.iter().zip(limits).collect();
+        let [base, status, rulesets, can_run_slowly, config]: [io::Result<Vec<u64>>; 5] =
+            scan_patterns(source, &searches)
+                .context("signature scan failed")?
+                .try_into()
+                .expect("one result per pattern");
+
+        let base = base.context("base signature scan failed")?;
         anyhow::ensure!(!base.is_empty(), "base signature not found");
         Ok(Self {
             base,
-            status: find(source, "status", STATUS)? - 0x4,
-            rulesets: find(source, "rulesets", RULESETS)?,
-            can_run_slowly: find(source, "replay", CAN_RUN_SLOWLY)?,
-            config: find(source, "config", CONFIG)? + 0x6,
+            status: first(status, "status")? - 0x4,
+            rulesets: first(rulesets, "rulesets")?,
+            can_run_slowly: first(can_run_slowly, "replay")?,
+            config: first(config, "config")? + 0x6,
         })
     }
 }
 
-fn find(source: &impl MemSource, name: &str, pattern: &str) -> Result<u64> {
-    find_pattern(source, &Pattern::parse(pattern)?)
+fn first(result: io::Result<Vec<u64>>, name: &str) -> Result<u64> {
+    result
+        .ok()
+        .and_then(|matches| matches.first().copied())
         .with_context(|| format!("{name} signature not found (is osu! fully loaded?)"))
 }
 

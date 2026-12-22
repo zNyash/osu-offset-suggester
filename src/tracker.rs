@@ -11,7 +11,7 @@ use crate::{
     calc,
     history::PlayRecord,
     memory::MemSource,
-    osu::{Beatmap, Gameplay, MODE_STANDARD, OsuReader, Status},
+    osu::{Beatmap, Gameplay, LocalOffset, MODE_STANDARD, OsuReader, Status},
 };
 
 /// Mods that disqualify a play (no real tapping, or not timed by the player).
@@ -28,8 +28,9 @@ pub trait GameSource {
     fn status(&self) -> Result<Status>;
     fn is_watching_replay(&self) -> Result<bool>;
     fn gameplay(&self) -> Result<Gameplay>;
-    fn hit_errors_from(&self, from: usize) -> Result<Vec<i32>>;
+    fn hit_errors_from(&self, gameplay: &Gameplay, from: usize) -> Result<Vec<i32>>;
     fn beatmap(&self) -> Result<Beatmap>;
+    fn local_offset(&self) -> Result<LocalOffset>;
     fn global_offset(&mut self) -> Result<i32>;
 }
 
@@ -43,11 +44,14 @@ impl<M: MemSource> GameSource for OsuReader<M> {
     fn gameplay(&self) -> Result<Gameplay> {
         OsuReader::gameplay(self)
     }
-    fn hit_errors_from(&self, from: usize) -> Result<Vec<i32>> {
-        OsuReader::hit_errors_from(self, from)
+    fn hit_errors_from(&self, gameplay: &Gameplay, from: usize) -> Result<Vec<i32>> {
+        OsuReader::hit_errors_from(self, gameplay, from)
     }
     fn beatmap(&self) -> Result<Beatmap> {
         OsuReader::beatmap(self)
+    }
+    fn local_offset(&self) -> Result<LocalOffset> {
+        OsuReader::local_offset(self)
     }
     fn global_offset(&mut self) -> Result<i32> {
         OsuReader::global_offset(self)
@@ -192,16 +196,16 @@ impl Tracker {
         // pause). Before the first hit that just moves the base; after it,
         // later hits are shifted back to the base. A failed read, or a
         // different map, keeps the last known value.
-        if let Ok(beatmap) = game.beatmap()
-            && beatmap.checksum == current.beatmap.checksum
+        if let Ok(local) = game.local_offset()
+            && local.checksum == current.beatmap.checksum
         {
-            current.local_offset = beatmap.local_offset;
+            current.local_offset = local.offset;
             if current.errors.is_empty() {
-                current.beatmap.local_offset = beatmap.local_offset;
+                current.beatmap.local_offset = local.offset;
             }
         }
         // A failed read just means "nothing new this poll".
-        if let Ok(new) = game.hit_errors_from(current.errors.len()) {
+        if let Ok(new) = game.hit_errors_from(&gameplay, current.errors.len()) {
             let shift = current.local_offset - current.beatmap.local_offset;
             current.shifts.extend(std::iter::repeat_n(shift, new.len()));
             current.errors.extend(new);
@@ -296,12 +300,13 @@ mod tests {
                 mode: self.mode,
                 mods: self.mods,
                 retries: self.retries,
-                failed: false,
                 hit_error_count: self.errors.len(),
+                hit_errors: 0,
             })
         }
-        fn hit_errors_from(&self, from: usize) -> Result<Vec<i32>> {
-            Ok(self.errors.get(from..).unwrap_or_default().to_vec())
+        fn hit_errors_from(&self, gameplay: &Gameplay, from: usize) -> Result<Vec<i32>> {
+            let until = gameplay.hit_error_count.min(self.errors.len());
+            Ok(self.errors.get(from..until).unwrap_or_default().to_vec())
         }
         fn beatmap(&self) -> Result<Beatmap> {
             Ok(Beatmap {
@@ -309,6 +314,12 @@ mod tests {
                 name: "Map".into(),
                 od: 8.0,
                 local_offset: self.local_offset,
+            })
+        }
+        fn local_offset(&self) -> Result<LocalOffset> {
+            Ok(LocalOffset {
+                checksum: "abc".into(),
+                offset: self.local_offset,
             })
         }
         fn global_offset(&mut self) -> Result<i32> {

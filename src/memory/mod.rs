@@ -9,7 +9,7 @@ mod live;
 mod scan;
 
 pub use live::ProcessMemory;
-pub use scan::{Pattern, find_pattern, find_patterns};
+pub use scan::{Pattern, scan_patterns};
 
 use std::{io, path::PathBuf};
 
