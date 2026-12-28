@@ -74,17 +74,6 @@ pub struct FinishedPlay {
     pub outcome: Outcome,
 }
 
-/// The play in progress, for the live view.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LivePlay {
-    pub map_name: String,
-    pub mods: u32,
-    /// OD after HR/EZ.
-    pub od: f64,
-    pub errors: Vec<i32>,
-    pub shifts: Vec<i32>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Recorded(PlayRecord),
@@ -126,19 +115,9 @@ pub struct Tracker {
 
 impl Tracker {
     /// Hit errors collected so far in the current play.
+    #[cfg(test)]
     pub fn live_errors(&self) -> Option<&[i32]> {
         self.current.as_ref().map(|play| play.errors.as_slice())
-    }
-
-    /// A copy of the play in progress, for the TUI.
-    pub fn live(&self) -> Option<LivePlay> {
-        self.current.as_ref().map(|play| LivePlay {
-            map_name: play.beatmap.name.clone(),
-            mods: play.gameplay.mods,
-            od: calc::effective_od(f64::from(play.beatmap.od), play.gameplay.mods),
-            errors: play.errors.clone(),
-            shifts: play.shifts.clone(),
-        })
     }
 
     /// One poll. Returns at most two events (a retry ends one play and

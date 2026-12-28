@@ -12,7 +12,7 @@ use crate::{
     memory::ProcessMemory,
     osu::{Beatmap, OsuReader},
     process,
-    tracker::{Event, LivePlay, Tracker},
+    tracker::{Event, Tracker},
 };
 
 /// Messages from the TUI to the worker.
@@ -34,8 +34,6 @@ pub enum Update {
     GlobalOffset(i32),
     /// The beatmap currently selected or playing in osu!.
     Beatmap(Option<Beatmap>),
-    /// The play in progress (`None` when not playing).
-    Live(Option<LivePlay>),
     Play(Event),
 }
 
@@ -111,13 +109,12 @@ impl Worker {
         let mut last_slow_check: Option<Instant> = None;
         let mut last_offset = None;
         let mut last_beatmap: Option<Beatmap> = None;
-        let mut last_live_len = None;
+        let mut process_check = process::Liveness::new(pid);
 
         loop {
             if last_slow_check.is_none_or(|at| at.elapsed() >= SLOW_CHECK_INTERVAL) {
                 last_slow_check = Some(Instant::now());
-                if !matches!(process::is_running(pid), Ok(true)) {
-                    self.send(Update::Live(None));
+                if !process_check.is_running() {
                     self.send(Update::Beatmap(None));
                     return true; // osu! closed: go back to searching
                 }
@@ -137,13 +134,6 @@ impl Worker {
 
             for event in tracker.poll(&mut reader, self.config.count_autopilot) {
                 self.send(Update::Play(event));
-            }
-
-            // Only send the live play when it changed.
-            let live_len = tracker.live_errors().map(<[i32]>::len);
-            if live_len != last_live_len {
-                last_live_len = live_len;
-                self.send(Update::Live(tracker.live()));
             }
 
             if !self.wait(self.config.poll_interval) {

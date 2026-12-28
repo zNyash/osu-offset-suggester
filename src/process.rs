@@ -28,16 +28,36 @@ pub fn find_osu() -> Result<Option<u32>> {
         .map(|process| process.pid().as_u32()))
 }
 
-/// Whether the process with this pid still exists.
-pub fn is_running(pid: u32) -> Result<bool> {
-    let mut system = new_system()?;
-    let pid = Pid::from_u32(pid);
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&[pid]),
-        true,
-        ProcessRefreshKind::nothing(),
-    );
-    Ok(system.process(pid).is_some())
+/// Checks whether one process is still alive, reusing the same process
+/// table between checks instead of building a new one every time.
+pub struct Liveness {
+    pid: Pid,
+    system: Option<System>,
+}
+
+impl Liveness {
+    pub fn new(pid: u32) -> Self {
+        Self {
+            pid: Pid::from_u32(pid),
+            system: new_system().ok(),
+        }
+    }
+
+    /// Whether the process still exists. `false` if processes can't be queried.
+    pub fn is_running(&mut self) -> bool {
+        if self.system.is_none() {
+            self.system = new_system().ok();
+        }
+        let Some(system) = &mut self.system else {
+            return false;
+        };
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[self.pid]),
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        system.process(self.pid).is_some()
+    }
 }
 
 fn new_system() -> Result<System> {

@@ -18,13 +18,14 @@ use crate::{
     map_history::MapHistory,
     osu::Beatmap,
     settings::{MAX_MAP_HISTORY, Settings},
-    tracker::{Event, FinishedPlay, LivePlay, Outcome},
+    tracker::{Event, FinishedPlay, Outcome},
     ui,
     worker::{Command, Connection, Update, WorkerConfig},
 };
 
 /// How long to wait for a key press before checking worker updates.
-const INPUT_TICK: Duration = Duration::from_millis(50);
+/// Keys wake the loop at once; this only delays showing a finished play.
+const INPUT_TICK: Duration = Duration::from_millis(250);
 
 pub struct App {
     pub settings: Settings,
@@ -37,7 +38,8 @@ pub struct App {
     pub connection: Connection,
     pub global_offset: Option<i32>,
     pub beatmap: Option<Beatmap>,
-    pub live: Option<LivePlay>,
+    /// A play is running. The screen isn't redrawn until it ends.
+    playing: bool,
     pub last_play: Option<FinishedPlay>,
     /// One-line feedback (last play result, save errors, ...).
     pub message: Option<String>,
@@ -48,6 +50,8 @@ pub struct App {
     commands: Sender<Command>,
     updates: Receiver<Update>,
     quit: bool,
+    /// Something on screen changed since the last draw.
+    needs_redraw: bool,
 }
 
 /// The settings popup: edits a draft, applied on Enter.
@@ -89,7 +93,7 @@ impl App {
             connection: Connection::WaitingForOsu,
             global_offset: None,
             beatmap: None,
-            live: None,
+            playing: false,
             last_play: None,
             message: None,
             menu: None,
@@ -97,17 +101,18 @@ impl App {
             commands,
             updates,
             quit: false,
+            needs_redraw: true,
         }
     }
 
     pub fn run(mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         while !self.quit {
-            terminal.draw(|frame| ui::draw(frame, &self))?;
-            if event::poll(INPUT_TICK)?
-                && let TermEvent::Key(key) = event::read()?
-                && key.kind == KeyEventKind::Press
-            {
-                self.on_key(key.code);
+            if self.needs_redraw {
+                terminal.draw(|frame| ui::draw(frame, &self))?;
+                self.needs_redraw = false;
+            }
+            if event::poll(INPUT_TICK)? {
+                self.on_terminal_event(event::read()?);
             }
             while let Ok(update) = self.updates.try_recv() {
                 self.on_update(update);
@@ -117,14 +122,25 @@ impl App {
         Ok(())
     }
 
+    fn on_terminal_event(&mut self, event: TermEvent) {
+        match event {
+            TermEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                self.on_key(key.code);
+                self.needs_redraw = true;
+            }
+            TermEvent::Resize(..) => self.needs_redraw = true,
+            _ => {}
+        }
+    }
+
     fn on_update(&mut self, update: Update) {
         match update {
             Update::Connection(connection) => self.connection = connection,
             Update::GlobalOffset(offset) => self.global_offset = Some(offset),
             Update::Beatmap(beatmap) => self.beatmap = beatmap,
-            Update::Live(live) => self.live = live,
-            Update::Play(Event::Started { .. }) => {}
+            Update::Play(Event::Started { .. }) => self.playing = true,
             Update::Play(Event::Finished(play)) => {
+                self.playing = false;
                 self.message = Some(match &play.outcome {
                     Outcome::Recorded(record) => {
                         self.map_history
@@ -140,6 +156,10 @@ impl App {
                 });
                 self.last_play = Some(play);
             }
+        }
+        // Mid-play changes (local offset tweaks, ...) show up when it ends.
+        if !self.playing {
+            self.needs_redraw = true;
         }
     }
 

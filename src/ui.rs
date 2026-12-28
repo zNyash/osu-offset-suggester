@@ -1,12 +1,12 @@
 //! Drawing the TUI. Pure rendering: reads `App`, never changes it.
 //!
 //! ┌ osu! ─────────────────────────────────────────────┐
-//! │ connection, current global, live play, message    │
+//! │ connection, current global, message               │
 //! └───────────────────────────────────────────────────┘
 //! ┌ Global offset ─────────┐┌ Local offset (this map) ┐
 //! │ Apply / current / mean ││ Apply / current / basis │
 //! └────────────────────────┘└─────────────────────────┘
-//! ┌ Hit errors (live or last play) ──────────────────┐
+//! ┌ Hit errors (last play) ──────────────────────────┐
 //! │ histogram across the 50 window, coloured by zone │
 //! └───────────────────────────────────────────────────┘
 //! ┌ Recent plays ─────────────────────────────────────┐
@@ -184,17 +184,6 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
     if let Some(offset) = app.global_offset {
         lines.push(Line::from(format!("Global offset in osu!: {offset:+} ms")));
     }
-    match &app.live {
-        Some(live) => {
-            lines.push(Line::from(format!("Playing: {}", live.map_name)));
-            lines.push(Line::from(format!(
-                "Mods: {}   Hits so far: {}",
-                mods_string(live.mods),
-                live.errors.len()
-            )));
-        }
-        None => lines.push(Line::from("Not playing").dark_gray()),
-    }
     if let Some(message) = &app.message {
         lines.push(Line::from(message.clone()).italic());
     }
@@ -202,11 +191,10 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_graph(frame: &mut Frame, area: Rect, app: &App) {
-    // Live play if there is one, otherwise the last finished play.
-    let (label, errors, shifts, od, mods) = match (&app.live, &app.last_play) {
-        (Some(live), _) => ("Live", &live.errors, &live.shifts, live.od, live.mods),
-        (None, Some(last)) => ("Last play", &last.errors, &last.shifts, last.od, last.mods),
-        (None, None) => {
+    let label = "Last play";
+    let (errors, shifts, od, mods) = match &app.last_play {
+        Some(last) => (&last.errors, &last.shifts, last.od, last.mods),
+        None => {
             let block = Block::bordered().title(" Hit errors ");
             frame.render_widget(
                 Paragraph::new("No play yet.").dark_gray().block(block),
