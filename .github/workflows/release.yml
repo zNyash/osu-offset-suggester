@@ -1,7 +1,8 @@
 name: Release
 
 # Push a tag like `v1.0.0` to build both binaries and publish a GitHub
-# Release with them attached (`v1.0.1-beta.1` makes a prerelease). "Run workflow" (manual) only builds and
+# Release with them attached, plus install.sh, install.ps1 and SHA256SUMS.txt
+# (the installers and the app's auto-update read these) (`v1.0.1-beta.1` makes a prerelease). "Run workflow" (manual) only builds and
 # uploads the binaries as workflow artifacts, without creating a release.
 #
 # Targets:
@@ -96,10 +97,19 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
+      - name: Add installers and checksums
+        run: |
+          set -euo pipefail
+          cp packaging/install.sh packaging/install.ps1 dist/
+          (cd dist && sha256sum -- * > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
 
       - uses: softprops/action-gh-release@v2
         with:

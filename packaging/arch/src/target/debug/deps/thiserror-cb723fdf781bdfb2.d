@@ -1,0 +1,14 @@
+/home/nyash/Projects/offset-suggester/packaging/arch/src/target/debug/deps/thiserror-cb723fdf781bdfb2.d: /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/nyash/Projects/offset-suggester/packaging/arch/src/target/debug/build/thiserror-37f7d9209be42844/out/private.rs
+
+/home/nyash/Projects/offset-suggester/packaging/arch/src/target/debug/deps/libthiserror-cb723fdf781bdfb2.rlib: /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/nyash/Projects/offset-suggester/packaging/arch/src/target/debug/build/thiserror-37f7d9209be42844/out/private.rs
+
+/home/nyash/Projects/offset-suggester/packaging/arch/src/target/debug/deps/libthiserror-cb723fdf781bdfb2.rmeta: /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/nyash/Projects/offset-suggester/packaging/arch/src/target/debug/build/thiserror-37f7d9209be42844/out/private.rs
+
+/home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs:
+/home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs:
+/home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs:
+/home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs:
+/home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs:
+/home/nyash/Projects/offset-suggester/packaging/arch/src/target/debug/build/thiserror-37f7d9209be42844/out/private.rs:
+
+# env-dep:OUT_DIR=/home/nyash/Projects/offset-suggester/packaging/arch/src/target/debug/build/thiserror-37f7d9209be42844/out

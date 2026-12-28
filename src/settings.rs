@@ -22,6 +22,9 @@ pub struct Settings {
     pub map_history_size: usize,
     /// How a beatmap's plays are combined: "mean" or "median".
     pub map_aggregation: Aggregation,
+    /// Update to the newest release on start (installs made by the setup
+    /// script only).
+    pub auto_update: bool,
 }
 
 pub const MAX_MAP_HISTORY: usize = 50;
@@ -34,6 +37,7 @@ impl Default for Settings {
             count_autopilot: false,
             map_history_size: 1,
             map_aggregation: Aggregation::Mean,
+            auto_update: true,
         }
     }
 }
@@ -96,6 +100,7 @@ mod tests {
         assert_eq!(settings.history_size, 20);
         assert_eq!(settings.poll_interval_ms, 100);
         assert!(!settings.count_autopilot);
+        assert!(settings.auto_update);
     }
 
     #[test]
@@ -108,6 +113,7 @@ mod tests {
             count_autopilot: true,
             map_history_size: 500,
             map_aggregation: Aggregation::Median,
+            auto_update: false,
         };
         custom.save(&path).unwrap();
         let loaded = Settings::load_or_create(&path).unwrap();
@@ -116,6 +122,7 @@ mod tests {
         assert!(loaded.count_autopilot);
         assert_eq!(loaded.map_history_size, MAX_MAP_HISTORY);
         assert_eq!(loaded.map_aggregation, Aggregation::Median);
+        assert!(!loaded.auto_update);
     }
 
     #[test]

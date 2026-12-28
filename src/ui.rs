@@ -294,7 +294,7 @@ fn draw_settings(frame: &mut Frame, menu: &SettingsMenu) {
     let [area] = Layout::horizontal([Constraint::Length(46)])
         .flex(Flex::Center)
         .areas(frame.area());
-    let [area] = Layout::vertical([Constraint::Length(11)])
+    let [area] = Layout::vertical([Constraint::Length(12)])
         .flex(Flex::Center)
         .areas(area);
 
@@ -312,6 +312,10 @@ fn draw_settings(frame: &mut Frame, menu: &SettingsMenu) {
                 Aggregation::Mean => "mean",
                 Aggregation::Median => "median",
             }
+        ),
+        format!(
+            "Auto-update         [{}]",
+            if menu.draft.auto_update { "x" } else { " " }
         ),
     ];
     let mut lines: Vec<Line> = items

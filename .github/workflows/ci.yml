@@ -31,3 +31,13 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --locked
+      - name: Lint the Linux installer
+        if: runner.os == 'Linux'
+        run: shellcheck packaging/install.sh packaging/tests/install_sh.sh
+      - name: Test the Linux installer
+        if: runner.os == 'Linux'
+        run: sh packaging/tests/install_sh.sh
+      - name: Test the Windows installer
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/tests/install_ps1.ps1

@@ -71,9 +71,9 @@ pub struct SettingsMenu {
     pub selected: usize,
 }
 
-pub const SETTING_COUNT: usize = 5;
+pub const SETTING_COUNT: usize = 6;
 /// Settings toggled with Space as well as ←→.
-const TOGGLES: [usize; 2] = [2, 4];
+const TOGGLES: [usize; 3] = [2, 4, 5];
 
 impl App {
     pub fn new(
@@ -283,6 +283,7 @@ fn adjust(settings: &mut Settings, index: usize, direction: i64) {
                 Aggregation::Median => Aggregation::Mean,
             };
         }
+        5 => settings.auto_update = !settings.auto_update,
         _ => {}
     }
 }
@@ -382,6 +383,8 @@ mod tests {
         assert_eq!(settings.map_history_size, 1);
         adjust(&mut settings, 4, 1);
         assert_eq!(settings.map_aggregation, Aggregation::Median);
+        adjust(&mut settings, 5, 1);
+        assert!(!settings.auto_update);
 
         settings.history_size = 1;
         adjust(&mut settings, 0, -1);

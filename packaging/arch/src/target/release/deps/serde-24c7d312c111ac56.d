@@ -1,0 +1,14 @@
+/home/nyash/Projects/offset-suggester/packaging/arch/src/target/release/deps/serde-24c7d312c111ac56.d: /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /home/nyash/Projects/offset-suggester/packaging/arch/src/target/release/build/serde-158e6212e69c8f17/out/private.rs
+
+/home/nyash/Projects/offset-suggester/packaging/arch/src/target/release/deps/libserde-24c7d312c111ac56.rlib: /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /home/nyash/Projects/offset-suggester/packaging/arch/src/target/release/build/serde-158e6212e69c8f17/out/private.rs
+
+/home/nyash/Projects/offset-suggester/packaging/arch/src/target/release/deps/libserde-24c7d312c111ac56.rmeta: /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /home/nyash/Projects/offset-suggester/packaging/arch/src/target/release/build/serde-158e6212e69c8f17/out/private.rs
+
+/home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs:
+/home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs:
+/home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs:
+/home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs:
+/home/nyash/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs:
+/home/nyash/Projects/offset-suggester/packaging/arch/src/target/release/build/serde-158e6212e69c8f17/out/private.rs:
+
+# env-dep:OUT_DIR=/home/nyash/Projects/offset-suggester/packaging/arch/src/target/release/build/serde-158e6212e69c8f17/out

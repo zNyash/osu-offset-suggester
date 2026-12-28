@@ -27,6 +27,19 @@ pub fn history_path() -> Result<PathBuf> {
     Ok(project_dirs()?.data_dir().join("history.json"))
 }
 
+/// The setup script the installer keeps for updates. Missing when the app
+/// wasn't installed by it (pacman, a source build).
+/// Linux: `~/.local/share/osu-offset-suggester/setup.sh`
+/// Windows: `%APPDATA%\osu-offset-suggester\data\setup.ps1`
+pub fn kept_installer_path() -> Result<PathBuf> {
+    let name = if cfg!(windows) {
+        "setup.ps1"
+    } else {
+        "setup.sh"
+    };
+    Ok(project_dirs()?.data_dir().join(name))
+}
+
 /// Write to a temp file next to `path`, then rename it over `path`.
 /// A crash mid-write leaves the old file intact instead of a half-written one.
 pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {

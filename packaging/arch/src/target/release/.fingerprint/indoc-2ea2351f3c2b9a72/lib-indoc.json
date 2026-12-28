@@ -1,0 +1,1 @@
+{"rustc":2467252760697041086,"features":"[]","declared_features":"[]","target":8726396592336845528,"profile":17984201634715228204,"path":7996495451384958752,"deps":[],"local":[{"CheckDepInfo":{"dep_info":"release/.fingerprint/indoc-2ea2351f3c2b9a72/dep-lib-indoc","checksum":false}}],"rustflags":["-C","force-frame-pointers=yes"],"config":9396254390672932401,"compile_kind":0}

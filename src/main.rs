@@ -11,6 +11,7 @@ mod settings;
 mod storage;
 mod tracker;
 mod ui;
+mod update;
 mod worker;
 
 use std::sync::mpsc;
@@ -23,6 +24,7 @@ fn main() -> Result<()> {
     let settings_path = storage::settings_path()?;
     let history_path = storage::history_path()?;
     let settings = Settings::load_or_create(&settings_path)?;
+    update::update_on_start(&settings);
     let history = History::load(&history_path, settings.history_size)?;
 
     let (command_tx, command_rx) = mpsc::channel();
