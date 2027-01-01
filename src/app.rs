@@ -14,9 +14,9 @@ use ratatui::{
 
 use crate::{
     calc::Aggregation,
+    game::Beatmap,
     history::History,
     map_history::MapHistory,
-    osu::Beatmap,
     settings::{MAX_MAP_HISTORY, Settings},
     tracker::{Event, FinishedPlay, Outcome},
     ui,

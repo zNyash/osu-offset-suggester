@@ -2,11 +2,10 @@
 
 mod app;
 mod calc;
+mod game;
 mod history;
 mod map_history;
-mod memory;
-mod osu;
-mod process;
+mod nyosu_game;
 mod settings;
 mod storage;
 mod tracker;

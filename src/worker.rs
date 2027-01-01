@@ -1,6 +1,6 @@
-//! Background thread that owns everything osu!-related: finding the
-//! process, scanning signatures, and polling the tracker. It talks to the
-//! TUI only through channels, so a slow scan never freezes the interface.
+//! Background thread that owns everything osu!-related: finding the game,
+//! attaching to it, and polling the tracker. It talks to the TUI only
+//! through channels, so a slow attach never freezes the interface.
 
 use std::{
     sync::mpsc::{Receiver, RecvTimeoutError, Sender},
@@ -9,9 +9,8 @@ use std::{
 };
 
 use crate::{
-    memory::ProcessMemory,
-    osu::{Beatmap, OsuReader},
-    process,
+    game::{Beatmap, GameSource},
+    nyosu_game::NyosuGame,
     tracker::{Event, Tracker},
 };
 
@@ -40,8 +39,7 @@ pub enum Update {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Connection {
     WaitingForOsu,
-    Scanning(u32),
-    Connected(u32),
+    Connected,
     /// Attach failed; retrying.
     Failed(String),
 }
@@ -71,68 +69,57 @@ struct Worker {
 impl Worker {
     fn run(mut self) {
         loop {
-            self.send(Update::Connection(Connection::WaitingForOsu));
-            let pid = loop {
-                if let Ok(Some(pid)) = process::find_osu() {
-                    break pid;
-                }
-                if !self.wait(SEARCH_INTERVAL) {
-                    return;
-                }
-            };
-
-            self.send(Update::Connection(Connection::Scanning(pid)));
-            let reader = ProcessMemory::open(pid)
-                .map_err(anyhow::Error::from)
-                .and_then(OsuReader::attach);
-            match reader {
-                Ok(reader) => {
-                    self.send(Update::Connection(Connection::Connected(pid)));
-                    if !self.watch(pid, reader) {
+            match NyosuGame::find() {
+                Ok(Some(game)) => {
+                    self.send(Update::Connection(Connection::Connected));
+                    if !self.watch(game) {
                         return;
                     }
+                    self.send(Update::Connection(Connection::WaitingForOsu));
                 }
+                Ok(None) => self.send(Update::Connection(Connection::WaitingForOsu)),
+                // Usually osu! is still starting up; try again shortly.
                 Err(error) => {
-                    // Usually osu! is still starting up; try again shortly.
                     self.send(Update::Connection(Connection::Failed(format!("{error:#}"))));
-                    if !self.wait(SEARCH_INTERVAL) {
-                        return;
-                    }
                 }
+            }
+            if !self.wait(SEARCH_INTERVAL) {
+                return;
             }
         }
     }
 
     /// Poll one osu! session. Returns `false` when the app is quitting.
-    fn watch(&mut self, pid: u32, mut reader: OsuReader<ProcessMemory>) -> bool {
+    fn watch(&mut self, mut game: NyosuGame) -> bool {
         let mut tracker = Tracker::default();
         let mut last_slow_check: Option<Instant> = None;
         let mut last_offset = None;
         let mut last_beatmap: Option<Beatmap> = None;
-        let mut process_check = process::Liveness::new(pid);
 
         loop {
             if last_slow_check.is_none_or(|at| at.elapsed() >= SLOW_CHECK_INTERVAL) {
                 last_slow_check = Some(Instant::now());
-                if !process_check.is_running() {
+                if game.is_closed() {
                     self.send(Update::Beatmap(None));
                     return true; // osu! closed: go back to searching
                 }
-                if let Ok(offset) = reader.global_offset()
+                // The slowest read, so never in the middle of a play.
+                if !tracker.is_tracking()
+                    && let Ok(offset) = game.global_offset()
                     && last_offset != Some(offset)
                 {
                     last_offset = Some(offset);
                     self.send(Update::GlobalOffset(offset));
                 }
                 // Also catches local offset changes made in osu!.
-                let beatmap = reader.beatmap().ok();
+                let beatmap = game.beatmap().ok();
                 if beatmap != last_beatmap {
                     last_beatmap = beatmap.clone();
                     self.send(Update::Beatmap(beatmap));
                 }
             }
 
-            for event in tracker.poll(&mut reader, self.config.count_autopilot) {
+            for event in tracker.poll(&mut game, self.config.count_autopilot) {
                 self.send(Update::Play(event));
             }
 

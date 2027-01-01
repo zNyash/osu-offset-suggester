@@ -176,8 +176,7 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
     let block = Block::bordered().title(" osu! ");
     let connection = match &app.connection {
         Connection::WaitingForOsu => Line::from("Waiting for osu!…").yellow(),
-        Connection::Scanning(pid) => Line::from(format!("Scanning memory (pid {pid})…")).yellow(),
-        Connection::Connected(pid) => Line::from(format!("Connected (pid {pid})")).green(),
+        Connection::Connected => Line::from("Connected").green(),
         Connection::Failed(error) => Line::from(format!("Attach failed, retrying: {error}")).red(),
     };
     let mut lines = vec![connection];
@@ -444,7 +443,7 @@ mod tests {
             update_rx,
         );
         app.global_offset = Some(-35);
-        app.beatmap = Some(crate::osu::Beatmap {
+        app.beatmap = Some(crate::game::Beatmap {
             checksum: "abc".into(),
             name: "Artist - Song [Insane]".into(),
             od: 8.0,
@@ -462,7 +461,7 @@ mod tests {
         );
         local.map_checksum = Some("abc".into());
         app.map_history.push(local, 1);
-        app.connection = Connection::Connected(1234);
+        app.connection = Connection::Connected;
         let errors: Vec<i32> = (0..400).map(|i| (i * 37 % 120) - 55).collect();
         app.last_play = Some(FinishedPlay {
             map_name: "Artist - Song [Insane]".into(),
@@ -499,7 +498,7 @@ mod tests {
         // +4.6 -> apply +5; global moved -30 -> -35, so adjusted is 0.
         assert!(screen.contains("Apply:   +5 ms"));
         assert!(screen.contains("With current global: +0 ms"));
-        assert!(screen.contains("Connected (pid 1234)"));
+        assert!(screen.contains("Connected"));
         assert!(screen.contains("Recent plays (3/50)"));
         assert!(screen.contains("Last play: M"));
         // Status panel sits above the offsets row.

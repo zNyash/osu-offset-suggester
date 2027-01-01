@@ -5,13 +5,10 @@
 //! playing state (finished, failed then exited, quit) or when it restarts
 //! (retry). Then the play is either recorded or skipped with a reason.
 
-use anyhow::Result;
-
 use crate::{
     calc,
+    game::{Beatmap, GameSource, Gameplay},
     history::PlayRecord,
-    memory::MemSource,
-    osu::{Beatmap, Gameplay, LocalOffset, MODE_STANDARD, OsuReader, Status},
 };
 
 /// Mods that disqualify a play (no real tapping, or not timed by the player).
@@ -20,42 +17,6 @@ mod excluded {
     pub const AUTOPLAY: u32 = 1 << 11;
     pub const AUTOPILOT: u32 = 1 << 13;
     pub const CINEMA: u32 = 1 << 22;
-}
-
-/// What the tracker needs from the game. `OsuReader` implements it; tests
-/// use a scripted fake.
-pub trait GameSource {
-    fn status(&self) -> Result<Status>;
-    fn is_watching_replay(&self) -> Result<bool>;
-    fn gameplay(&self) -> Result<Gameplay>;
-    fn hit_errors_from(&self, gameplay: &Gameplay, from: usize) -> Result<Vec<i32>>;
-    fn beatmap(&self) -> Result<Beatmap>;
-    fn local_offset(&self) -> Result<LocalOffset>;
-    fn global_offset(&mut self) -> Result<i32>;
-}
-
-impl<M: MemSource> GameSource for OsuReader<M> {
-    fn status(&self) -> Result<Status> {
-        OsuReader::status(self)
-    }
-    fn is_watching_replay(&self) -> Result<bool> {
-        OsuReader::is_watching_replay(self)
-    }
-    fn gameplay(&self) -> Result<Gameplay> {
-        OsuReader::gameplay(self)
-    }
-    fn hit_errors_from(&self, gameplay: &Gameplay, from: usize) -> Result<Vec<i32>> {
-        OsuReader::hit_errors_from(self, gameplay, from)
-    }
-    fn beatmap(&self) -> Result<Beatmap> {
-        OsuReader::beatmap(self)
-    }
-    fn local_offset(&self) -> Result<LocalOffset> {
-        OsuReader::local_offset(self)
-    }
-    fn global_offset(&mut self) -> Result<i32> {
-        OsuReader::global_offset(self)
-    }
 }
 
 /// A play that just ended.
@@ -111,9 +72,16 @@ struct CurrentPlay {
 #[derive(Default)]
 pub struct Tracker {
     current: Option<CurrentPlay>,
+    /// A replay was seen since osu! last entered the playing screen.
+    saw_replay: bool,
 }
 
 impl Tracker {
+    /// Whether a play is being collected right now.
+    pub fn is_tracking(&self) -> bool {
+        self.current.is_some()
+    }
+
     /// Hit errors collected so far in the current play.
     #[cfg(test)]
     pub fn live_errors(&self) -> Option<&[i32]> {
@@ -127,10 +95,13 @@ impl Tracker {
 
         // A failed read is "unknown", not "stopped playing": wait for the
         // next poll instead of ending the play early.
-        let (Ok(status), Ok(replay)) = (game.status(), game.is_watching_replay()) else {
+        let (Ok(is_playing), Ok(replay)) = (game.is_playing(), game.is_watching_replay()) else {
             return events;
         };
-        if status != Status::Playing || replay {
+        // Leaving a replay, osu! drops the flag a moment before it leaves the
+        // playing screen, with the replay's hit errors still loaded.
+        self.saw_replay = is_playing && (replay || self.saw_replay);
+        if !is_playing || self.saw_replay {
             if let Some(play) = self.current.take() {
                 events.push(Event::Finished(finish(play, count_autopilot)));
             }
@@ -184,7 +155,7 @@ impl Tracker {
             }
         }
         // A failed read just means "nothing new this poll".
-        if let Ok(new) = game.hit_errors_from(&gameplay, current.errors.len()) {
+        if let Ok(new) = game.hit_errors_from(current.errors.len()) {
             let shift = current.local_offset - current.beatmap.local_offset;
             current.shifts.extend(std::iter::repeat_n(shift, new.len()));
             current.errors.extend(new);
@@ -203,7 +174,7 @@ fn finish(play: CurrentPlay, count_autopilot: bool) -> FinishedPlay {
         excluded_mods |= excluded::AUTOPILOT;
     }
 
-    let outcome = if play.gameplay.mode != MODE_STANDARD {
+    let outcome = if !play.gameplay.is_standard {
         Outcome::Skipped(SkipReason::NotStandard)
     } else if mods & excluded_mods != 0 {
         Outcome::Skipped(SkipReason::ExcludedMods)
@@ -235,15 +206,16 @@ fn finish(play: CurrentPlay, count_autopilot: bool) -> FinishedPlay {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::anyhow;
+    use anyhow::{Result, anyhow};
 
     use super::*;
+    use crate::game::LocalOffset;
 
     /// A scripted game: tests change its fields between polls.
     struct FakeGame {
-        status: Status,
+        is_playing: bool,
         replay: bool,
-        mode: i32,
+        is_standard: bool,
         mods: u32,
         retries: i32,
         errors: Vec<i32>,
@@ -253,9 +225,9 @@ mod tests {
     impl FakeGame {
         fn playing() -> Self {
             Self {
-                status: Status::Playing,
+                is_playing: true,
                 replay: false,
-                mode: MODE_STANDARD,
+                is_standard: true,
                 mods: 0,
                 retries: 0,
                 errors: Vec::new(),
@@ -265,29 +237,27 @@ mod tests {
     }
 
     impl GameSource for FakeGame {
-        fn status(&self) -> Result<Status> {
-            Ok(self.status)
+        fn is_playing(&mut self) -> Result<bool> {
+            Ok(self.is_playing)
         }
-        fn is_watching_replay(&self) -> Result<bool> {
+        fn is_watching_replay(&mut self) -> Result<bool> {
             Ok(self.replay)
         }
-        fn gameplay(&self) -> Result<Gameplay> {
-            if self.status != Status::Playing {
+        fn gameplay(&mut self) -> Result<Gameplay> {
+            if !self.is_playing {
                 return Err(anyhow!("no gameplay"));
             }
             Ok(Gameplay {
-                mode: self.mode,
+                is_standard: self.is_standard,
                 mods: self.mods,
                 retries: self.retries,
                 hit_error_count: self.errors.len(),
-                hit_errors: 0,
             })
         }
-        fn hit_errors_from(&self, gameplay: &Gameplay, from: usize) -> Result<Vec<i32>> {
-            let until = gameplay.hit_error_count.min(self.errors.len());
-            Ok(self.errors.get(from..until).unwrap_or_default().to_vec())
+        fn hit_errors_from(&mut self, from: usize) -> Result<Vec<i32>> {
+            Ok(self.errors.get(from..).unwrap_or_default().to_vec())
         }
-        fn beatmap(&self) -> Result<Beatmap> {
+        fn beatmap(&mut self) -> Result<Beatmap> {
             Ok(Beatmap {
                 checksum: "abc".into(),
                 name: "Map".into(),
@@ -295,7 +265,7 @@ mod tests {
                 local_offset: self.local_offset,
             })
         }
-        fn local_offset(&self) -> Result<LocalOffset> {
+        fn local_offset(&mut self) -> Result<LocalOffset> {
             Ok(LocalOffset {
                 checksum: "abc".into(),
                 offset: self.local_offset,
@@ -330,7 +300,7 @@ mod tests {
         tracker.poll(&mut game, false);
         assert_eq!(tracker.live_errors().unwrap().len(), 60);
 
-        game.status = Status::Results;
+        game.is_playing = false;
         let events = tracker.poll(&mut game, false);
         let play = finished(&events);
         let Outcome::Recorded(record) = &play.outcome else {
@@ -360,7 +330,7 @@ mod tests {
         tracker.poll(&mut game, false);
         game.errors = vec![1; 60];
         tracker.poll(&mut game, false);
-        game.status = Status::Results;
+        game.is_playing = false;
         let events = tracker.poll(&mut game, false);
         let record = recorded(&events);
         assert_eq!((record.l, record.median), (5, 1.0));
@@ -380,7 +350,7 @@ mod tests {
         game.local_offset = 5;
         game.errors.extend([1; 40]);
         tracker.poll(&mut game, false);
-        game.status = Status::Results;
+        game.is_playing = false;
         let record = recorded(&tracker.poll(&mut game, false)).clone();
         assert_eq!((record.l, record.median, record.hits), (0, 6.0, 80));
         // A consistent 6 ms late, so no spread from the offset change.
@@ -394,7 +364,7 @@ mod tests {
         tracker.poll(&mut game, false);
         game.errors = vec![2; 55];
         tracker.poll(&mut game, false);
-        game.status = Status::SongSelect;
+        game.is_playing = false;
         let events = tracker.poll(&mut game, false);
         assert!(matches!(finished(&events).outcome, Outcome::Recorded(_)));
     }
@@ -429,6 +399,40 @@ mod tests {
     }
 
     #[test]
+    fn leaving_a_replay_does_not_record_it() {
+        let mut game = FakeGame::playing();
+        game.replay = true;
+        game.errors = vec![1; 208];
+        let mut tracker = Tracker::default();
+        tracker.poll(&mut game, false);
+
+        // osu! drops the flag a moment before the screen changes, with the
+        // replay's hit errors still loaded.
+        game.replay = false;
+        assert_eq!(tracker.poll(&mut game, false), []);
+        game.is_playing = false;
+        assert_eq!(tracker.poll(&mut game, false), []);
+    }
+
+    #[test]
+    fn a_play_after_a_replay_is_recorded() {
+        let mut game = FakeGame::playing();
+        game.replay = true;
+        let mut tracker = Tracker::default();
+        tracker.poll(&mut game, false);
+        game.replay = false;
+        game.is_playing = false;
+        tracker.poll(&mut game, false);
+
+        game.is_playing = true;
+        tracker.poll(&mut game, false);
+        game.errors = vec![5; 60];
+        tracker.poll(&mut game, false);
+        game.is_playing = false;
+        assert_eq!(recorded(&tracker.poll(&mut game, false)).hits, 60);
+    }
+
+    #[test]
     fn excluded_mods_and_autopilot_setting() {
         for (mods, count_autopilot, recorded) in [
             (excluded::RELAX, false, false),
@@ -443,7 +447,7 @@ mod tests {
             tracker.poll(&mut game, count_autopilot);
             game.errors = vec![0; 60];
             tracker.poll(&mut game, count_autopilot);
-            game.status = Status::Menu;
+            game.is_playing = false;
             let events = tracker.poll(&mut game, count_autopilot);
             assert_eq!(
                 matches!(finished(&events).outcome, Outcome::Recorded(_)),
@@ -456,12 +460,12 @@ mod tests {
     #[test]
     fn other_modes_are_skipped() {
         let mut game = FakeGame::playing();
-        game.mode = 3;
+        game.is_standard = false;
         let mut tracker = Tracker::default();
         tracker.poll(&mut game, false);
         game.errors = vec![0; 60];
         tracker.poll(&mut game, false);
-        game.status = Status::Menu;
+        game.is_playing = false;
         let events = tracker.poll(&mut game, false);
         assert_eq!(
             finished(&events).outcome,
