@@ -861,7 +861,7 @@ dependencies = [
 [[package]]
 name = "nyosu-memory"
 version = "0.1.0"
-source = "git+https://github.com/zNyash/nyosu-memory?rev=e3abe654b40689c10588142cb67d4afc86f8a86d#e3abe654b40689c10588142cb67d4afc86f8a86d"
+source = "git+https://github.com/zNyash/nyosu-memory?rev=4173e8986658807e3ec1938f32d57eb31f8fe665#4173e8986658807e3ec1938f32d57eb31f8fe665"
 dependencies = [
  "memchr",
  "proc-maps",
